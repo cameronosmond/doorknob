@@ -89,6 +89,7 @@
   <button id="test" disabled>Test (shows scores, stays silent)</button>
   <button id="arm" disabled>Arm the trap</button>
   <button id="stop">Stop</button>
+  <p id="timing">Timing appears during Test or Arm.</p>
   <pre id="log"></pre>
 
   <script type="module">
@@ -177,6 +178,7 @@
     function playClip() {
       const s = ctx.createBufferSource();
       s.buffer = clip; s.connect(ctx.destination); s.start();
+      return s;
     }
 
     $("rec").onclick = async () => {
@@ -203,17 +205,23 @@
         try { wake = await navigator.wakeLock?.request("screen"); } catch { }
         mode = m; peak = 0;
         const ring = new Float32Array(Math.round(ctx.sampleRate * 0.975)); // YAMNet's window
-        let fresh = 0, heard = 0;
+        let fresh = 0, heard = 0, checks = 0, total = 0, slowest = 0, quietUntil = 0;
         source = ctx.createMediaStreamSource(stream);
         node = ctx.createScriptProcessor(512, 1, 1);
         node.onaudioprocess = e => {
           const chunk = e.inputBuffer.getChannelData(0);
           ring.copyWithin(0, chunk.length); ring.set(chunk, ring.length - chunk.length);
           fresh += chunk.length; heard += chunk.length;
+          if (heard < quietUntil) { ring.fill(0); return; } // ignore our own shout
           if (fresh < ctx.sampleRate * 0.03 || heard < ctx.sampleRate * 0.5) return; // check about every 0.03 s
           fresh = 0;
+          const t0 = performance.now();
           const cats = classifier.classify(ring.slice(), ctx.sampleRate)[0]?.classifications[0].categories ?? [];
           const score = cats.find(c => c.categoryName === "Fart")?.score ?? 0;
+          const took = performance.now() - t0;
+          checks++; total += took; slowest = Math.max(slowest, took);
+          const timing = "Check took " + took.toFixed(0) + " ms (average " + (total / checks).toFixed(0) + ", slowest " + slowest.toFixed(0) + ")";
+          $("timing").textContent = timing;
           peak = Math.max(peak, score);
           $("now").textContent = score.toFixed(2);
           $("peak").textContent = peak.toFixed(2);
@@ -221,10 +229,15 @@
           if (score < +$("th").value) return;
           const line = new Date().toLocaleTimeString() + "  detected " + score.toFixed(2) + "\n";
           if (mode === "arm") {
-            stop(); // mic off first so iPhones use full speaker volume; fires once
-            if (navigator.audioSession) navigator.audioSession.type = "playback";
+            // Mic stays on while it shouts, so there is no mic-to-speaker switch
+            quietUntil = heard + ctx.sampleRate * (clip.duration + 1); // then listen again
+            const t1 = performance.now();
             playClip();
-            say("Got him! The trap is now disarmed.");
+            const out = (ctx.outputLatency || ctx.baseLatency || 0) * 1000;
+            $("timing").textContent = timing + ". Play command: " + (performance.now() - t1).toFixed(0) + " ms. Reported speaker delay: " + (out ? out.toFixed(0) + " ms" : "not available");
+            say("Got him! Still armed. Tap Stop to end.");
+            $("log").textContent = line + $("log").textContent;
+            return;
           } else if (heard > (node.last ?? 0)) {
             node.last = heard + ctx.sampleRate; // log at most once a second
           } else return;
