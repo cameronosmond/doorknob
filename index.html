@@ -135,8 +135,13 @@
       if (max < 0.01) throw new Error("the recording was silent");
       const start = Math.max(0, d.findIndex(v => Math.abs(v) > max * 0.2) - Math.floor(buf.sampleRate * 0.01));
       // Loudness boost: raises quieter parts a lot and rounds off the peaks
-      const loud = d.slice(start).map(v => 0.98 * Math.tanh(4 * v / max) / Math.tanh(4));
-      const fast = stretch(loud, buf.sampleRate, 1.25);
+      let end = d.length; // cut trailing silence too
+      while (end > start && Math.abs(d[end - 1]) < max * 0.05) end--;
+      // Lift the high frequencies for clarity, then a gentler loudness boost
+      const x = d.slice(start, end), clear = x.map((v, i) => v + 0.7 * (v - (x[i - 1] ?? v)));
+      const top = clear.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      const loud = clear.map(v => 0.98 * Math.tanh(2.5 * v / top) / Math.tanh(2.5));
+      const fast = stretch(loud, buf.sampleRate, 1.4);
       const out = ctx.createBuffer(1, fast.length, buf.sampleRate);
       out.getChannelData(0).set(fast);
       return out;
@@ -200,12 +205,12 @@
         const ring = new Float32Array(Math.round(ctx.sampleRate * 0.975)); // YAMNet's window
         let fresh = 0, heard = 0;
         source = ctx.createMediaStreamSource(stream);
-        node = ctx.createScriptProcessor(1024, 1, 1);
+        node = ctx.createScriptProcessor(512, 1, 1);
         node.onaudioprocess = e => {
           const chunk = e.inputBuffer.getChannelData(0);
           ring.copyWithin(0, chunk.length); ring.set(chunk, ring.length - chunk.length);
           fresh += chunk.length; heard += chunk.length;
-          if (fresh < ctx.sampleRate * 0.05 || heard < ctx.sampleRate * 0.5) return; // check about every 0.05 s
+          if (fresh < ctx.sampleRate * 0.03 || heard < ctx.sampleRate * 0.5) return; // check about every 0.03 s
           fresh = 0;
           const cats = classifier.classify(ring.slice(), ctx.sampleRate)[0]?.classifications[0].categories ?? [];
           const score = cats.find(c => c.categoryName === "Fart")?.score ?? 0;
