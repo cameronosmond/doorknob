@@ -1,153 +1,215 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Doorknob trap</title>
-<style>
-:root{color-scheme:light dark;--bg:#e9efe4;--ink:#18271c;--brass:#b98a1f;--card:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#132018;--ink:#e8f0e4;--brass:#e0b04a;--card:#1f3025}}
-body{background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif;max-width:26rem;margin:auto;padding:1.25rem}
-h1{font:700 2.2rem Georgia,serif;margin:0 0 .5rem}
-button{display:block;width:100%;margin:.6rem 0;padding:.9rem;font:inherit;font-weight:600;border:2px solid var(--brass);border-radius:2rem;background:var(--card);color:var(--ink)}
-#arm{background:var(--brass);color:#18271c;font-size:1.3rem}
-button:disabled{opacity:.4}
-input[type=range],meter{width:100%}
-pre{white-space:pre-wrap;background:var(--card);padding:.75rem}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Doorknob trap</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #e9efe4;
+      --ink: #18271c;
+      --brass: #b98a1f;
+      --card: #fff
+    }
+
+    @media(prefers-color-scheme:dark) {
+      :root {
+        --bg: #132018;
+        --ink: #e8f0e4;
+        --brass: #e0b04a;
+        --card: #1f3025
+      }
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 17px/1.5 system-ui, sans-serif;
+      max-width: 26rem;
+      margin: auto;
+      padding: 1.25rem
+    }
+
+    h1 {
+      font: 700 2.2rem Georgia, serif;
+      margin: 0 0 .5rem
+    }
+
+    button {
+      display: block;
+      width: 100%;
+      margin: .6rem 0;
+      padding: .9rem;
+      font: inherit;
+      font-weight: 600;
+      border: 2px solid var(--brass);
+      border-radius: 2rem;
+      background: var(--card);
+      color: var(--ink)
+    }
+
+    #arm {
+      background: var(--brass);
+      color: #18271c;
+      font-size: 1.3rem
+    }
+
+    button:disabled {
+      opacity: .4
+    }
+
+    input[type=range],
+    meter {
+      width: 100%
+    }
+
+    pre {
+      white-space: pre-wrap;
+      background: var(--card);
+      padding: .75rem
+    }
+  </style>
 </head>
+
 <body>
-<h1>Doorknob trap</h1>
-<p id="status">Loading the sound model…</p>
+  <h1>Doorknob trap</h1>
+  <p id="status">Loading the sound model…</p>
 
-<button id="rec">Record “doorknob” (1.5 s)</button>
-<button id="play" disabled>Play it back</button>
+  <button id="rec">Record “doorknob” (1.5 s)</button>
+  <button id="play" disabled>Play it back</button>
 
-<label>Trigger threshold: <b id="tv">0.30</b>
-<input id="th" type="range" min="0.05" max="0.95" step="0.01" value="0.30"></label>
+  <label>Trigger threshold: <b id="tv">0.30</b>
+    <input id="th" type="range" min="0.05" max="0.95" step="0.01" value="0.30"></label>
 
-<p>Fart score now: <b id="now">0.00</b>, highest: <b id="peak">0.00</b></p>
-<meter id="meter" min="0" max="1" value="0"></meter>
+  <p>Fart score now: <b id="now">0.00</b>, highest: <b id="peak">0.00</b></p>
+  <meter id="meter" min="0" max="1" value="0"></meter>
 
-<button id="test" disabled>Test (shows scores, stays silent)</button>
-<button id="arm" disabled>Arm the trap</button>
-<button id="stop">Stop</button>
-<pre id="log"></pre>
+  <button id="test" disabled>Test (shows scores, stays silent)</button>
+  <button id="arm" disabled>Arm the trap</button>
+  <button id="stop">Stop</button>
+  <pre id="log"></pre>
 
-<script type="module">
-import {AudioClassifier, FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/audio_bundle.mjs";
+  <script type="module">
+    import { AudioClassifier, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/audio_bundle.mjs";
 
-const $ = id => document.getElementById(id);
-const say = t => $("status").textContent = t;
-let classifier, ctx, clip, stream, source, node, wake, mode = null, peak = 0;
+    const $ = id => document.getElementById(id);
+    const say = t => $("status").textContent = t;
+    let classifier, ctx, clip, stream, source, node, wake, mode = null, peak = 0;
 
-try {
-  const files = await FilesetResolver.forAudioTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/wasm");
-  classifier = await AudioClassifier.createFromOptions(files, {
-    baseOptions: {modelAssetPath: "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite"}
-  });
-  say("Ready. Record your “doorknob” first.");
-  buttons();
-} catch (e) { say("Model failed to load: " + e.message); }
-
-function buttons() {
-  $("test").disabled = !classifier;
-  $("arm").disabled = !(classifier && clip);
-  $("play").disabled = !clip;
-}
-
-async function openMic() {
-  ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-  await ctx.resume();
-  // Phone "noise cleanup" can erase the very sound we want, so turn it off
-  stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
-}
-
-function stop() {
-  mode = null;
-  if (node) { node.onaudioprocess = null; node.disconnect(); source.disconnect(); node = null; }
-  stream?.getTracks().forEach(t => t.stop());
-  wake?.release().catch(() => {}); wake = null;
-}
-
-// Cut the silence off the front so the word starts instantly, and boost the volume
-function prepare(buf) {
-  const d = buf.getChannelData(0);
-  const max = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  if (max < 0.01) throw new Error("the recording was silent");
-  const start = Math.max(0, d.findIndex(v => Math.abs(v) > max * 0.1) - Math.floor(buf.sampleRate * 0.01));
-  const out = ctx.createBuffer(1, d.length - start, buf.sampleRate);
-  out.getChannelData(0).set(d.subarray(start).map(v => v * 0.98 / max));
-  return out;
-}
-
-function playClip() {
-  const s = ctx.createBufferSource();
-  s.buffer = clip; s.connect(ctx.destination); s.start();
-}
-
-$("rec").onclick = async () => {
-  try {
-    stop(); await openMic();
-    const r = new MediaRecorder(stream), parts = [];
-    r.ondataavailable = e => parts.push(e.data);
-    r.onstop = async () => {
-      stop();
-      try {
-        clip = prepare(await ctx.decodeAudioData(await new Blob(parts).arrayBuffer()));
-        say("Recorded. Play it back to check it.");
-      } catch (e) { say("Try recording again: " + e.message); }
+    try {
+      const files = await FilesetResolver.forAudioTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/wasm");
+      classifier = await AudioClassifier.createFromOptions(files, {
+        baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite" }
+      });
+      say("Ready. Record your “doorknob” first.");
       buttons();
-    };
-    r.start(); say("Say “doorknob” now!");
-    setTimeout(() => r.stop(), 1500);
-  } catch (e) { say("Mic problem: " + e.message); }
-};
+    } catch (e) { say("Model failed to load: " + e.message); }
 
-async function listen(m) {
-  try {
-    stop(); await openMic();
-    try { wake = await navigator.wakeLock?.request("screen"); } catch {}
-    mode = m; peak = 0;
-    const ring = new Float32Array(Math.round(ctx.sampleRate * 0.975)); // YAMNet's window
-    let fresh = 0, heard = 0;
-    source = ctx.createMediaStreamSource(stream);
-    node = ctx.createScriptProcessor(2048, 1, 1);
-    node.onaudioprocess = e => {
-      const chunk = e.inputBuffer.getChannelData(0);
-      ring.copyWithin(0, chunk.length); ring.set(chunk, ring.length - chunk.length);
-      fresh += chunk.length; heard += chunk.length;
-      if (fresh < ctx.sampleRate * 0.1 || heard < ctx.sampleRate * 0.5) return; // check about every 0.1 s
-      fresh = 0;
-      const cats = classifier.classify(ring.slice(), ctx.sampleRate)[0]?.classifications[0].categories ?? [];
-      const score = cats.find(c => c.categoryName === "Fart")?.score ?? 0;
-      peak = Math.max(peak, score);
-      $("now").textContent = score.toFixed(2);
-      $("peak").textContent = peak.toFixed(2);
-      $("meter").value = score;
-      if (score < +$("th").value) return;
-      const line = new Date().toLocaleTimeString() + "  detected " + score.toFixed(2) + "\n";
-      if (mode === "arm") {
-        stop(); playClip(); // fires once, then disarms
-        say("Got him! The trap is now disarmed.");
-      } else if (heard > (node.last ?? 0)) {
-        node.last = heard + ctx.sampleRate; // log at most once a second
-      } else return;
-      $("log").textContent = line + $("log").textContent;
-    };
-    source.connect(node); node.connect(ctx.destination);
-    say(m === "arm" ? "ARMED. Keep this screen open." : "Testing. It won’t make a sound.");
-  } catch (e) { say("Mic problem: " + e.message); }
-}
+    function buttons() {
+      $("test").disabled = !classifier;
+      $("arm").disabled = !(classifier && clip);
+      $("play").disabled = !clip;
+    }
 
-$("play").onclick = async () => { await ctx.resume(); playClip(); };
-$("test").onclick = () => listen("test");
-$("arm").onclick = () => listen("arm");
-$("stop").onclick = () => { stop(); say("Stopped."); };
-$("th").oninput = () => $("tv").textContent = (+$("th").value).toFixed(2);
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && mode) { stop(); say("Stopped because the page was hidden. Arm it again."); }
-});
-</script>
+    async function openMic() {
+      if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
+      ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      // Phone "noise cleanup" can erase the very sound we want, so turn it off
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    }
+
+    function stop() {
+      mode = null;
+      if (node) { node.onaudioprocess = null; node.disconnect(); source.disconnect(); node = null; }
+      stream?.getTracks().forEach(t => t.stop());
+      wake?.release().catch(() => { }); wake = null;
+    }
+
+    // Cut the silence off the front so the word starts instantly, and boost the volume
+    function prepare(buf) {
+      const d = buf.getChannelData(0);
+      const max = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      if (max < 0.01) throw new Error("the recording was silent");
+      const start = Math.max(0, d.findIndex(v => Math.abs(v) > max * 0.2) - Math.floor(buf.sampleRate * 0.01));
+      const out = ctx.createBuffer(1, d.length - start, buf.sampleRate);
+      out.getChannelData(0).set(d.subarray(start).map(v => v * 0.98 / max));
+      return out;
+    }
+
+    function playClip() {
+      const s = ctx.createBufferSource();
+      s.buffer = clip; s.playbackRate.value = 1.25; s.connect(ctx.destination); s.start();
+    }
+
+    $("rec").onclick = async () => {
+      try {
+        stop(); await openMic();
+        const r = new MediaRecorder(stream), parts = [];
+        r.ondataavailable = e => parts.push(e.data);
+        r.onstop = async () => {
+          stop();
+          try {
+            clip = prepare(await ctx.decodeAudioData(await new Blob(parts).arrayBuffer()));
+            say("Recorded. Play it back to check it.");
+          } catch (e) { say("Try recording again: " + e.message); }
+          buttons();
+        };
+        r.start(); say("Say “doorknob” now!");
+        setTimeout(() => r.stop(), 1500);
+      } catch (e) { say("Mic problem: " + e.message); }
+    };
+
+    async function listen(m) {
+      try {
+        stop(); await openMic();
+        try { wake = await navigator.wakeLock?.request("screen"); } catch { }
+        mode = m; peak = 0;
+        const ring = new Float32Array(Math.round(ctx.sampleRate * 0.975)); // YAMNet's window
+        let fresh = 0, heard = 0;
+        source = ctx.createMediaStreamSource(stream);
+        node = ctx.createScriptProcessor(1024, 1, 1);
+        node.onaudioprocess = e => {
+          const chunk = e.inputBuffer.getChannelData(0);
+          ring.copyWithin(0, chunk.length); ring.set(chunk, ring.length - chunk.length);
+          fresh += chunk.length; heard += chunk.length;
+          if (fresh < ctx.sampleRate * 0.05 || heard < ctx.sampleRate * 0.5) return; // check about every 0.05 s
+          fresh = 0;
+          const cats = classifier.classify(ring.slice(), ctx.sampleRate)[0]?.classifications[0].categories ?? [];
+          const score = cats.find(c => c.categoryName === "Fart")?.score ?? 0;
+          peak = Math.max(peak, score);
+          $("now").textContent = score.toFixed(2);
+          $("peak").textContent = peak.toFixed(2);
+          $("meter").value = score;
+          if (score < +$("th").value) return;
+          const line = new Date().toLocaleTimeString() + "  detected " + score.toFixed(2) + "\n";
+          if (mode === "arm") {
+            playClip(); stop(); // shout first, clean up after; fires once
+            say("Got him! The trap is now disarmed.");
+          } else if (heard > (node.last ?? 0)) {
+            node.last = heard + ctx.sampleRate; // log at most once a second
+          } else return;
+          $("log").textContent = line + $("log").textContent;
+        };
+        source.connect(node); node.connect(ctx.destination);
+        say(m === "arm" ? "ARMED. Keep this screen open." : "Testing. It won’t make a sound.");
+      } catch (e) { say("Mic problem: " + e.message); }
+    }
+
+    $("play").onclick = async () => {
+      if (navigator.audioSession) navigator.audioSession.type = "playback"; // plays even on silent
+      await ctx.resume(); playClip();
+    };
+    $("test").onclick = () => listen("test");
+    $("arm").onclick = () => listen("arm");
+    $("stop").onclick = () => { stop(); say("Stopped."); };
+    $("th").oninput = () => $("tv").textContent = (+$("th").value).toFixed(2);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && mode) { stop(); say("Stopped because the page was hidden. Arm it again."); }
+    });
+  </script>
 </body>
+
 </html>
