@@ -134,14 +134,44 @@
       const max = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
       if (max < 0.01) throw new Error("the recording was silent");
       const start = Math.max(0, d.findIndex(v => Math.abs(v) > max * 0.2) - Math.floor(buf.sampleRate * 0.01));
-      const out = ctx.createBuffer(1, d.length - start, buf.sampleRate);
-      out.getChannelData(0).set(d.subarray(start).map(v => v * 0.98 / max));
+      // Loudness boost: raises quieter parts a lot and rounds off the peaks
+      const loud = d.slice(start).map(v => 0.98 * Math.tanh(4 * v / max) / Math.tanh(4));
+      const fast = stretch(loud, buf.sampleRate, 1.25);
+      const out = ctx.createBuffer(1, fast.length, buf.sampleRate);
+      out.getChannelData(0).set(fast);
       return out;
+    }
+
+    // Speed up without changing pitch: overlap short slices, picking the best-matching joins
+    function stretch(x, sr, speed) {
+      const N = 2 * Math.round(sr * 0.015), H = N / 2, seek = Math.round(sr * 0.008);
+      if (x.length < 2 * N) return x;
+      const out = new Float32Array(Math.ceil(x.length / speed) + N);
+      let prev = 0, end = 0;
+      for (let k = 0; ; k++) {
+        let pos = Math.round(k * H * speed);
+        if (pos + seek + N > x.length) break;
+        if (k) {
+          let best = -Infinity, choice = pos;
+          for (let c = Math.max(0, pos - seek); c <= pos + seek; c++) {
+            let score = 0;
+            for (let i = 0; i < H; i += 4) score += x[c + i] * x[prev + H + i];
+            if (score > best) { best = score; choice = c; }
+          }
+          pos = choice;
+        }
+        for (let i = 0; i < N; i++) {
+          const w = (k === 0 && i < H) ? 1 : 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+          out[k * H + i] += x[pos + i] * w;
+        }
+        prev = pos; end = k * H + N;
+      }
+      return out.slice(0, end);
     }
 
     function playClip() {
       const s = ctx.createBufferSource();
-      s.buffer = clip; s.playbackRate.value = 1.25; s.connect(ctx.destination); s.start();
+      s.buffer = clip; s.connect(ctx.destination); s.start();
     }
 
     $("rec").onclick = async () => {
@@ -186,7 +216,9 @@
           if (score < +$("th").value) return;
           const line = new Date().toLocaleTimeString() + "  detected " + score.toFixed(2) + "\n";
           if (mode === "arm") {
-            playClip(); stop(); // shout first, clean up after; fires once
+            stop(); // mic off first so iPhones use full speaker volume; fires once
+            if (navigator.audioSession) navigator.audioSession.type = "playback";
+            playClip();
             say("Got him! The trap is now disarmed.");
           } else if (heard > (node.last ?? 0)) {
             node.last = heard + ctx.sampleRate; // log at most once a second
